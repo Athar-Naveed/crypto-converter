@@ -1,6 +1,10 @@
 import httpx
+from typing import Optional
+
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, status
+
+from app.constants.constants import COUNTRY_CURRENCY_REGISTRY, CURRENCY_SYMBOL_MAP
 from ...core.config import settings
 
 fiat_router: APIRouter = APIRouter()
@@ -268,3 +272,63 @@ async def get_exchange_rates(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get live exchange rate: {str(e)}"
         )
+    
+
+@fiat_router.get("/currency-symbol", status_code=status.HTTP_200_OK)
+async def get_currency_symbol(
+    currency_name: Optional[str] = Query(None, description="Currency name (e.g., USD, PKR, EUR)",alias="currencyName"),
+    country: Optional[str] = Query(
+            None, 
+            description="Provide a valid ISO 3166-1 alpha-2 country code (e.g., PK, US, AE)", 
+            min_length=2, 
+            max_length=2
+        )
+):
+    
+    try:
+        if not currency_name and not country:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Either 'currency_name' or 'country' query parameter must be provided."
+            )
+        # 1. Resolve via Country ISO Code
+        if country:
+            country_code = country.upper().strip()
+            if country_code in COUNTRY_CURRENCY_REGISTRY:
+                data = COUNTRY_CURRENCY_REGISTRY[country_code]
+                return {
+                    "country": country_code,
+                    "currency_code": data["currency"],
+                    "symbol": data["symbol"]
+                }
+            else:
+                # ELSE FALLBACK: Return country_code as the symbol if unmapped
+                return {
+                    "country": country_code,
+                    "currency_code": country_code,
+                    "symbol": country_code
+                }
+
+        # 2. Resolve via Currency Code / Name directly
+        if currency_name:
+            curr_code = currency_name.upper().strip()
+            if curr_code in CURRENCY_SYMBOL_MAP:
+                return {
+                    "currency_code": curr_code,
+                    "symbol": CURRENCY_SYMBOL_MAP[curr_code]
+                }
+            else:
+                # ELSE FALLBACK: Return currency code as is if no symbol match exists
+                return {
+                    "currency_code": curr_code,
+                    "symbol": curr_code
+                }
+    except HTTPException:
+        # Re-raise HTTP exceptions with their original status code
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get live exchange rate: {str(e)}"
+        )
+    
