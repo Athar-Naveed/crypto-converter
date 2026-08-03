@@ -1,5 +1,5 @@
 import httpx
-from typing import Optional
+from typing import Dict, Optional
 
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, status
@@ -8,6 +8,13 @@ from app.constants.constants import COUNTRY_CURRENCY_REGISTRY, CURRENCY_SYMBOL_M
 from ...core.config import settings
 
 fiat_router: APIRouter = APIRouter()
+
+# Auto-generate Currency -> {country, symbol} at startup (0 manual maintenance)
+CURRENCY_LOOKUP: Dict[str, dict] = {
+    data["currency"]: {"country": iso_code, "symbol": data["symbol"]}
+    for iso_code, data in COUNTRY_CURRENCY_REGISTRY.items()
+}
+
 
 @fiat_router.get("/country-to-currency", status_code=status.HTTP_200_OK)
 async def country_to_currency(
@@ -276,59 +283,35 @@ async def get_exchange_rates(
 
 @fiat_router.get("/currency-symbol", status_code=status.HTTP_200_OK)
 async def get_currency_symbol(
-    currency_name: Optional[str] = Query(None, description="Currency name (e.g., USD, PKR, EUR)",alias="currencyName"),
-    country: Optional[str] = Query(
-            None, 
-            description="Provide a valid ISO 3166-1 alpha-2 country code (e.g., PK, US, AE)", 
-            min_length=2, 
-            max_length=2
-        )
+    currency_name: Optional[str] = Query(None, alias="currencyName",description="Currency name or ticker (e.g., USD, PKR, EUR)"),
+    country: Optional[str] = Query(None, description="Country ISO code (e.g., PK, SA, US,AE)")
 ):
-    
-    try:
-        if not currency_name and not country:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Either 'currency_name' or 'country' query parameter must be provided."
-            )
-        # 1. Resolve via Country ISO Code
-        if country:
-            country_code = country.upper().strip()
-            if country_code in COUNTRY_CURRENCY_REGISTRY:
-                data = COUNTRY_CURRENCY_REGISTRY[country_code]
-                return {
-                    "country": country_code,
-                    "currency_code": data["currency"],
-                    "symbol": data["symbol"]
-                }
-            else:
-                # ELSE FALLBACK: Return country_code as the symbol if unmapped
-                return {
-                    "country": country_code,
-                    "currency_code": country_code,
-                    "symbol": country_code
-                }
+    # 1. Search by Country Code
+    if country:
+        country_key = country.strip().upper()
+        if country_key in COUNTRY_CURRENCY_REGISTRY:
+            return {
+                "success": True,
+                "country": country_key,
+                "currency_code": COUNTRY_CURRENCY_REGISTRY[country_key]["currency"],
+                "symbol": COUNTRY_CURRENCY_REGISTRY[country_key]["symbol"]
+            }
 
-        # 2. Resolve via Currency Code / Name directly
-        if currency_name:
-            curr_code = currency_name.upper().strip()
-            if curr_code in CURRENCY_SYMBOL_MAP:
-                return {
-                    "currency_code": curr_code,
-                    "symbol": CURRENCY_SYMBOL_MAP[curr_code]
-                }
-            else:
-                # ELSE FALLBACK: Return currency code as is if no symbol match exists
-                return {
-                    "currency_code": curr_code,
-                    "symbol": curr_code
-                }
-    except HTTPException:
-        # Re-raise HTTP exceptions with their original status code
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to get live exchange rate: {str(e)}"
-        )
-    
+    # 2. Search by Currency Name/Ticker
+    if currency_name:
+        currency_key = currency_name.strip().upper()
+        if currency_key in CURRENCY_LOOKUP:
+            return {
+                "success": True,
+                "country": CURRENCY_LOOKUP[currency_key]["country"],
+                "currency_code": currency_key,
+                "symbol": CURRENCY_LOOKUP[currency_key]["symbol"]
+            }
+
+    # Fallback response
+    return {
+        "success": True,
+        "country": country.upper() if country else None,
+        "currency_code": currency_name.upper() if currency_name else None,
+        "symbol": currency_name.upper() if currency_name else None
+    }
